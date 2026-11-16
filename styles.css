@@ -135,6 +135,7 @@ h1 { font-size: 66px; line-height: 1.15; letter-spacing: -2px; margin: 0 0 28px;
 .about-achievements { margin-top: 28px; }
 .achievement { border-top: 1px solid var(--faint-line); padding: 15px 0; }
 .achievement p { color: var(--muted); font-size: 16px; margin: 0; }
+.achievement a { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
 .research-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
 .research-card { position: relative; border: 1px solid var(--line); padding: 28px 30px 30px; }
 .research-card::after { content: ''; position: absolute; top: -1px; right: -1px; width: 24px; border-top: 1px solid var(--sand); }
