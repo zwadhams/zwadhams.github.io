@@ -20,6 +20,6 @@ Visit [zwadhams.github.io](https://zwadhams.github.io/).
 ## Features
 
 - Responsive layout for desktop and mobile.
-- Weekly publication and citation updates from Google Scholar.
+- Automatic weekly publication and citation updates from OpenAlex.
 - Animated signal display with a pause control and reduced-motion support.
 - Navigation that highlights the section currently being viewed.

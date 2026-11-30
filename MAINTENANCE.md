@@ -1,34 +1,22 @@
 # Website maintenance
 
-This is a static GitHub Pages site with a weekly Google Scholar publication update.
-The updater refreshes citation counts, adds papers found in Zachary Wadhams'
-Scholar profile, sorts by citation count, and hides zero-citation labels.
+GitHub Actions refreshes publication metrics from OpenAlex every Monday at 08:23 UTC.
+It reads Zachary Wadhams' author profile (`A5106548814`) and pages through that
+author's works using the free public API. A key and third-party Python packages
+are unnecessary. OpenAlex citation counts reflect the references it has indexed.
 
-Updates run every Monday at 08:23 UTC. They use `scholarly` directly without an
-API key, a paid service, free proxies, or an interactive browser. Google Scholar
-can still block requests. A blocked, timed-out, or invalid refresh fails the build
-and leaves the deployed website intact.
+## Publishing
 
-## Enable publishing
+Select **GitHub Actions** under **Settings > Pages**. The scheduled refresh job
+validates the complete response and commits `data/publications.json` to the
+default branch using the repository token. Only this job needs contents write
+permission. The build job checks out that branch, tests the snapshot and renders
+the site. The deploy job publishes the artifact in the same run.
 
-You need permission to manage this repository's GitHub Pages settings.
-
-1. Review, commit, and push the changes yourself to the repository's default branch.
-2. In the GitHub repository, open **Settings > Pages** and select **GitHub Actions**
-   as the build and deployment source.
-3. Open **Actions > Publish site and refresh publications > Run workflow**. Select
-   the default branch and leave **Fetch current Google Scholar data** checked.
-4. Verify that both the build and deployment jobs succeed, then check the date and
-   publication list on the live website.
-
-If Scholar blocks the first refresh, run the workflow with **Fetch current Google
-Scholar data** unchecked to publish the site using the saved baseline. The next
-scheduled run will attempt a refresh again.
-
-The workflow publishes a generated site artifact. It has no permission to write
-repository contents and does not create commits or push changes.
-
-See GitHub's [custom Pages workflow documentation](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages).
+A push publishes the saved snapshot. To fetch new counts immediately, use
+**Actions > Publish site and refresh publications > Run workflow** on the default
+branch with **Fetch current OpenAlex citation data** selected. A failed API call
+leaves the published site and the saved counts intact.
 
 ## Edit the website
 
@@ -49,18 +37,12 @@ See GitHub's [custom Pages workflow documentation](https://docs.github.com/en/pa
   site assets there and update the packaging test when changing this list.
 - Keep the `publications:start` and `publications:end` comments in `index.html`.
   The build replaces only the content between them.
-- [data/publications.json](data/publications.json) contains the initial verified
-  publication snapshot, dated September 9, 2026. It is also the offline baseline.
+- [data/publications.json](data/publications.json) holds the latest verified OpenAlex snapshot.
 - [scripts/update_publications.py](scripts/update_publications.py) generates the
   publication section and copies only the website's assets into the output folder.
 - [publish-site.yml](.github/workflows/publish-site.yml) defines the schedule and deployment.
 - The older `outputs/` directory is excluded from the generated website. Its nested
   workflow is inactive and should not be moved into the active workflow directory.
-
-Pushing a source change rebuilds the site using the last deployed `publications.json`.
-It does not contact Scholar or reset live counts to the older repository baseline.
-If no deployed snapshot exists yet (HTTP 404), the build uses the baseline.
-Other snapshot retrieval failures stop the build to avoid overwriting newer data.
 
 ## Build locally
 
@@ -77,36 +59,22 @@ python -m http.server 4174 --bind 127.0.0.1 --directory _site/preview
 Open `http://127.0.0.1:4174/` to view the generated site. Stop the server with Ctrl+C.
 The output directory must be empty; use a fresh subdirectory for each build.
 
-Install the pinned dependencies, then request a live refresh into another folder:
+For a live preview, run `python scripts/update_publications.py --refresh --output-dir _site/refreshed`.
+To write verified results to the repository snapshot, use `--update-snapshot`.
 
-```powershell
-python -m pip install -r requirements-citations.txt
-python scripts/update_publications.py --refresh --output-dir _site/refreshed
-```
+## Publication matching
 
-These commands do not edit the source HTML, baseline JSON, or Git history.
-The fetch has a 90-second overall limit and stops on access-denied responses or
-CAPTCHAs. It fetches details only for new papers because `scholarly` omits author
-names from profile-list entries. Existing author and venue formatting is retained.
+The summary uses OpenAlex's author-level citation total and h-index. Existing
+cards keep their curated titles, authors and venues. Each indexed card shows the
+count for its own OpenAlex work ID. The thesis uses the university record. Its
+separate arXiv record is excluded from the list of cards. Author-level metrics
+can include both versions.
 
-## Handle Scholar changes
-
-New papers appear on the site after they appear in your specific Scholar profile
-and a scheduled update succeeds. The updater does not search the whole Scholar
-index for papers that have not been added to your profile.
-
-Missing existing papers, duplicate IDs, a different profile, missing citation
-counts, and unexpected resets to zero stop the refresh. Normal citation decreases
-are allowed because Scholar can revise its counts.
-
-If Scholar intentionally merges or removes a paper, review the change in your
-profile, then run the workflow manually with **Allow paper removals after reviewing
-Scholar merges or deletions** checked. The corresponding local option is
-`--allow-removals`, used together with `--refresh`.
-
-GitHub may delay scheduled runs. It also disables schedules in public repositories
-after 60 days without repository activity. If updates stop, check the Actions page
-and re-enable the workflow if needed. See [GitHub's schedule documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
+The Los Alamos report keeps its Scholar link and has a null citation count until
+OpenAlex indexes it under this author. A unique matching title attaches the work
+ID when it appears. Other new works are added automatically from the same author
+profile. An incomplete response or missing previously tracked work stops the
+refresh. For a confirmed OpenAlex merge, update the work ID in the saved snapshot.
 
 ## Run checks
 
@@ -117,8 +85,7 @@ python -m unittest discover -s tests -v
 node --test tests/test_signal.cjs
 ```
 
-Tests cover matching by Scholar ID, adding papers, sorting, hiding zero counts,
-HTML escaping, incomplete responses, timeouts, preserving the last snapshot, and
-packaging the site without modifying its source files.
+Tests cover OpenAlex ID matching, thesis versions, unindexed and new works,
+API failures, pagination, rendering and asset packaging.
 The Node checks cover signal variation, readable readout changes, bounded traces,
 and freezing the display for pause, reduced motion, hidden tabs, and offscreen panels.

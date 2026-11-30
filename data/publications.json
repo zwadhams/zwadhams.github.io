@@ -1,28 +1,31 @@
 {
-  "schema_version": 1,
-  "scholar_id": "fcOP0tgAAAAJ",
-  "checked_at": "2026-09-09",
-  "total_citations": 58,
+  "schema_version": 2,
+  "openalex_author_id": "A5106548814",
+  "checked_at": "2026-11-30",
+  "total_citations": 70,
   "h_index": 3,
   "publications": [
     {
       "id": "fcOP0tgAAAAJ:u-x6o8ySG0sC",
+      "openalex_id": "W4403646757",
       "title": "Barriers to Using Static Application Security Testing (SAST) Tools: A Literature Review",
       "authors": "Z. Wadhams, C. Izurieta, A.M. Reinhold",
       "venue": "ASEW '24 / Sacramento, California / pp. 161-166",
       "year": 2024,
-      "citations": 29
+      "citations": 38
     },
     {
       "id": "fcOP0tgAAAAJ:u5HHmVD_uO8C",
+      "openalex_id": "W4401609509",
       "title": "Automating Static Code Analysis Through CI/CD Pipeline Integration",
       "authors": "Z. Wadhams, A.M. Reinhold, C. Izurieta",
       "venue": "SANER-C '24 / Rovaniemi, Finland / pp. 119-125",
       "year": 2024,
-      "citations": 26
+      "citations": 29
     },
     {
       "id": "fcOP0tgAAAAJ:2osOgNQ5qMEC",
+      "openalex_id": "W4413679284",
       "title": "Wicked Problem, Parsimonious Solution: Securing Electric Vehicle Charging Station Software",
       "authors": "E. Sheppard, Z. Wadhams, D. Arford, C. Izurieta, A.M. Reinhold",
       "venue": "IEEE CSR '25 / Chania, Crete, Greece",
@@ -31,6 +34,7 @@
     },
     {
       "id": "fcOP0tgAAAAJ:zYLM7Y9cAGgC",
+      "openalex_id": "W7165665517",
       "title": "Characterizing and Codifying Malware Sophistication",
       "authors": "A. Porcella, Z. Wadhams, C. Izurieta, J. Crussell, A.M. Reinhold",
       "venue": "IEEE I-ETC '26 / Provo, Utah",
@@ -39,6 +43,7 @@
     },
     {
       "id": "fcOP0tgAAAAJ:IjCSPb-OGe4C",
+      "openalex_id": "W7225630356",
       "title": "How Well Do SAST Tools Work Across Languages? An Empirical Study Using OCPP Implementations",
       "authors": "Z. Wadhams, E. Sheppard, D. Arford, C. Izurieta, A.M. Reinhold",
       "venue": "IEEE CSR '26 / IEEE International Conference on Cyber Security and Resilience",
@@ -47,6 +52,7 @@
     },
     {
       "id": "fcOP0tgAAAAJ:9yKSN-GCB0IC",
+      "openalex_id": "W7155660948",
       "title": "On Improving the Adoption, Usability, and Retention of Static Application Security Testing (SAST) Tools",
       "authors": "Z.D. Wadhams",
       "venue": "MS Thesis / Montana State University",
@@ -55,11 +61,12 @@
     },
     {
       "id": "fcOP0tgAAAAJ:qjMakFHDy7sC",
+      "openalex_id": null,
       "title": "Performance Analysis of Non-Volatile Memory Express Over Fabrics (NVMeoF)  Using Infiniband and Ethernet (Internship Final Project)",
       "authors": "Z. Wadhams, C. Collins, J. Sarrao",
       "venue": "Los Alamos National Laboratory / High Performance Computing Division / Internship Final Project",
       "year": 2022,
-      "citations": 0
+      "citations": null
     }
   ]
 }

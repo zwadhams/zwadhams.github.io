@@ -1,23 +1,26 @@
-"""Build the static site, optionally refreshing its Google Scholar snapshot."""
+"""Build the static site, optionally refreshing its OpenAlex citation snapshot."""
 
 import argparse
 import html
 import json
-import os
 from pathlib import Path
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
+import time
 from datetime import date, datetime, timezone
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 
 ROOT = Path(__file__).resolve().parents[1]
-AUTHOR_ID = "fcOP0tgAAAAJ"
-SNAPSHOT_URL = "https://zwadhams.github.io/publications.json"
+AUTHOR_ID = "A5106548814"
+SCHOLAR_ID = "fcOP0tgAAAAJ"
+SNAPSHOT = ROOT / "data/publications.json"
+# The thesis also has an arXiv record. Display its university record once.
+ALTERNATE_VERSIONS = {"W7236301914": "W7155660948"}
 START = "<!-- publications:start -->"
 END = "<!-- publications:end -->"
 SITE_ASSETS = (
@@ -36,24 +39,37 @@ def nonnegative_int(value, name):
 
 
 def validate_snapshot(data):
-    if data.get("schema_version") != 1 or data.get("scholar_id") != AUTHOR_ID:
-        raise ValueError("Snapshot has an unexpected schema or Scholar profile ID.")
+    if data.get("schema_version") != 2 or data.get("openalex_author_id") != AUTHOR_ID:
+        raise ValueError("Unexpected snapshot schema or OpenAlex author ID.")
     checked = date.fromisoformat(data["checked_at"])
     if checked > datetime.now(timezone.utc).date():
         raise ValueError("Snapshot check date is in the future.")
     total = nonnegative_int(data.get("total_citations"), "total citations")
-    hindex = nonnegative_int(data.get("h_index"), "h-index")
+    nonnegative_int(data.get("h_index"), "h-index")
     papers = data.get("publications")
     if not isinstance(papers, list) or not papers:
         raise ValueError("The publication list is empty or invalid.")
-    ids = set()
+    ids, work_ids = set(), set()
     for paper in papers:
-        pub_id = paper.get("id", "")
-        if not re.fullmatch(re.escape(AUTHOR_ID) + r":[A-Za-z0-9_-]+", pub_id):
-            raise ValueError("A publication has an invalid Scholar ID.")
-        if pub_id in ids:
+        pub_id = paper["id"]
+        work_id = paper["openalex_id"]
+        if not isinstance(pub_id, str) or not (
+            re.fullmatch(re.escape(SCHOLAR_ID) + r":[A-Za-z0-9_-]+", pub_id)
+            or (pub_id == work_id and re.fullmatch(r"W[0-9]+", pub_id))
+        ):
+            raise ValueError("Invalid publication ID.")
+        if pub_id in ids or (work_id and work_id in work_ids):
             raise ValueError(f"Duplicate publication: {pub_id}")
         ids.add(pub_id)
+        if work_id is None:
+            if paper["citations"] is not None:
+                raise ValueError("An unindexed paper cannot have an OpenAlex citation count.")
+        else:
+            if not re.fullmatch(r"W[0-9]+", work_id):
+                raise ValueError(f"Invalid OpenAlex work ID for {pub_id}.")
+            work_ids.add(work_id)
+            if nonnegative_int(paper["citations"], f"citations for {pub_id}") > total:
+                raise ValueError("A paper has more citations than the profile total.")
         for field in ("title", "authors"):
             if not isinstance(paper.get(field), str) or not paper[field].strip():
                 raise ValueError(f"Missing {field} for {pub_id}.")
@@ -62,11 +78,6 @@ def validate_snapshot(data):
         year = paper.get("year")
         if year is not None and (type(year) is not int or not 1800 <= year <= 2200):
             raise ValueError(f"Invalid publication year for {pub_id}.")
-        count = nonnegative_int(paper.get("citations"), f"citations for {pub_id}")
-        if count > total:
-            raise ValueError("A paper has more citations than the profile total.")
-    if hindex > len(papers):
-        raise ValueError("The publication list is incomplete for the reported h-index.")
     return data
 
 
@@ -74,144 +85,119 @@ def load_snapshot(path):
     return validate_snapshot(json.loads(Path(path).read_text(encoding="utf-8")))
 
 
-def load_previous(seed, url):
-    """Reuse deployed data so source-only deployments do not reset live counts."""
-    if not url:
-        return seed
-    if url != SNAPSHOT_URL:
-        raise ValueError("The previous snapshot must come from this site's HTTPS URL.")
-    request = Request(url, headers={"Cache-Control": "no-cache"})
-    try:
-        with urlopen(request, timeout=20) as response:
-            body = response.read(2_000_001)
-    except HTTPError as error:
-        if error.code == 404:
-            print("No deployed snapshot yet; using the checked-in baseline.")
-            return seed
-        raise
-    if len(body) > 2_000_000:
-        raise ValueError("Deployed snapshot is unexpectedly large.")
-    previous = validate_snapshot(json.loads(body))
-    # The repository baseline can be deliberately updated after a manual review.
-    return previous if previous["checked_at"] >= seed["checked_at"] else seed
+def read_openalex(path, **params):
+    request = Request(f"https://api.openalex.org/{path}?{urlencode(params)}", headers={
+        "User-Agent": "zwadhams.github.io publication updater", "Accept": "application/json",
+    })
+    for attempt in range(3):
+        try:
+            with urlopen(request, timeout=20) as response:
+                return json.load(response)
+        except HTTPError as error:
+            if error.code not in (429, 500, 502, 503, 504) or attempt == 2:
+                raise
+            delay = error.headers.get("Retry-After")
+            if delay is not None and (not delay.isdecimal() or int(delay) > 30):
+                raise
+            time.sleep(int(delay) if delay else 2 ** attempt)
+        except (URLError, TimeoutError):
+            if attempt == 2:
+                raise
+            time.sleep(2 ** attempt)
 
 
-def normalize_author(author, previous, allow_removals=False):
-    if author.get("scholar_id") != AUTHOR_ID:
-        raise ValueError("Google Scholar returned a different author profile.")
-    if not {"indices", "publications"}.issubset(author.get("filled", [])):
-        raise ValueError("Google Scholar returned an incomplete profile.")
-    old = {paper["id"]: paper for paper in previous["publications"]}
+def fetch_openalex():
+    author = read_openalex(f"authors/{AUTHOR_ID}", select="id,cited_by_count,summary_stats")
+    if author.get("id") != f"https://openalex.org/{AUTHOR_ID}":
+        raise ValueError("OpenAlex returned a different author.")
+    works = {}
+    page = 1
+    while True:
+        data = read_openalex("works", filter=f"authorships.author.id:{AUTHOR_ID}",
+                             select="id,display_name,cited_by_count,publication_year,authorships,primary_location",
+                             per_page=100, page=page)
+        count = nonnegative_int(data["meta"]["count"], "number of OpenAlex works")
+        rows = data["results"]
+        if not isinstance(rows, list) or not rows:
+            raise ValueError("OpenAlex returned an empty or incomplete page.")
+        for work in rows:
+            match = re.fullmatch(r"https://openalex\.org/(W[0-9]+)", work["id"])
+            if not match or match[1] in works:
+                raise ValueError("Invalid or duplicate OpenAlex work ID.")
+            if not any(a["author"]["id"] == author["id"] for a in work["authorships"]):
+                raise ValueError("OpenAlex work belongs to a different author.")
+            works[match[1]] = work
+        if len(works) == count:
+            return author, works
+        if len(works) > count or len(rows) < 100:
+            raise ValueError("Incomplete OpenAlex works list.")
+        page += 1
+
+
+def title_key(title):
+    return " ".join(title.casefold().split())
+
+
+def refresh_snapshot(previous):
+    author, works = fetch_openalex()
+    total = nonnegative_int(author["cited_by_count"], "profile citations")
+    if previous["total_citations"] and not total:
+        raise ValueError("Refusing an unexpected reset of all citations to zero.")
+
     papers = []
-    for entry in author.get("publications", []):
-        pub_id = entry.get("author_pub_id")
-        prior = old.get(pub_id, {})
-        bib = entry.get("bib", {})
-        authors = bib.get("author") or prior.get("authors")
-        if isinstance(authors, list):
-            authors = ", ".join(authors)
-        year = bib.get("pub_year", prior.get("year"))
-        title = bib.get("title")
-        # Scholar sometimes truncates long titles in the profile list.
-        if isinstance(title, str) and title.endswith(("...", "\u2026")):
-            title = prior.get("title", title)
+    remaining = dict(works)
+    for paper in previous["publications"]:
+        work_id = paper["openalex_id"]
+        if work_id is None:
+            # A curated report may be indexed later. Only accept an unambiguous title.
+            matches = [wid for wid, work in remaining.items()
+                       if title_key(work["display_name"]) == title_key(paper["title"])]
+            work_id = matches[0] if len(matches) == 1 else None
+        if work_id is None:
+            papers.append(paper)
+            continue
+        if work_id not in remaining:
+            raise ValueError(f"Previously listed OpenAlex work {work_id} is missing.")
+        work = remaining.pop(work_id)
+        papers.append({**paper, "openalex_id": work_id, "citations": work["cited_by_count"]})
+
+    for work_id, work in remaining.items():
+        if work_id in ALTERNATE_VERSIONS and ALTERNATE_VERSIONS[work_id] in works:
+            continue
+        location = work.get("primary_location") or {}
+        source = location.get("source") or {}
         papers.append({
-            "id": pub_id,
-            "title": title,
-            "authors": authors,
-            "venue": prior.get("venue") or bib.get("citation") or bib.get("journal")
-                     or bib.get("conference") or "",
-            "year": int(year) if year not in (None, "") else None,
-            "citations": entry.get("num_citations"),
+            "id": work_id, "openalex_id": work_id, "title": work["display_name"],
+            "authors": ", ".join(a["author"]["display_name"] for a in work["authorships"]),
+            "venue": source.get("display_name") or "", "year": work["publication_year"],
+            "citations": work["cited_by_count"],
         })
-    data = validate_snapshot({
-        "schema_version": 1,
-        "scholar_id": AUTHOR_ID,
-        "checked_at": datetime.now(timezone.utc).date().isoformat(),
-        "total_citations": author.get("citedby"),
-        "h_index": author.get("hindex"),
+    return validate_snapshot({
+        **previous, "checked_at": datetime.now(timezone.utc).date().isoformat(),
+        "total_citations": total, "h_index": author["summary_stats"]["h_index"],
         "publications": papers,
     })
-    missing = set(old) - {paper["id"] for paper in papers}
-    if missing and not allow_removals:
-        raise ValueError("Previously published papers are missing from Scholar. "
-                         "Review the profile before allowing removals.")
-    if previous["total_citations"] > 0 and data["total_citations"] == 0:
-        raise ValueError("Refusing an unexpected reset of all citations to zero.")
-    return data
-
-
-def stop_on_block(response):
-    """Exit the isolated worker before scholarly retries blocks or opens a browser."""
-    if response.status_code >= 400:
-        raise SystemExit(f"Google Scholar returned HTTP {response.status_code}.")
-    response.read()
-    if any(marker in response.text.lower() for marker in
-           ("gs_captcha_ccl", "captcha-form", "g-recaptcha", "rc-doscaptcha-body")):
-        raise SystemExit("Google Scholar requested a CAPTCHA; update skipped.")
-
-
-def fetch_worker(previous_path):
-    # Import only in the network worker; offline rendering and tests use stdlib.
-    from scholarly import ProxyGenerator, scholarly
-
-    class DirectConnection(ProxyGenerator):
-        # Pin scholarly because these two noninteractive hooks extend its internals.
-        def _new_session(self, **kwargs):
-            session = super()._new_session(**kwargs)
-            session.event_hooks["response"].append(stop_on_block)
-            return session
-
-        def _handle_captcha2(self, url):
-            raise SystemExit("Google Scholar requested a CAPTCHA; update skipped.")
-
-    previous = load_snapshot(previous_path)
-    known = {paper["id"] for paper in previous["publications"]}
-    direct = DirectConnection()
-    # Passing both avoids scholarly's automatic free-proxy fallback.
-    scholarly.use_proxy(direct, direct)
-    scholarly.set_timeout(15)
-    scholarly.set_retries(1)
-    author = scholarly.search_author_id(AUTHOR_ID)
-    author = scholarly.fill(author, sections=["indices", "publications"])
-    # Version 1.7.11 omits authors from profile-list entries. Preserve existing
-    # metadata and request details only for newly discovered papers.
-    for paper in author.get("publications", []):
-        if paper.get("author_pub_id") not in known:
-            scholarly.fill(paper)
-    print(json.dumps(author, ensure_ascii=True))
-
-
-def fetch_author(previous, timeout=90):
-    with tempfile.TemporaryDirectory(prefix="scholar-fetch-") as directory:
-        previous_path = Path(directory) / "previous.json"
-        previous_path.write_text(json.dumps(previous, ensure_ascii=True), encoding="ascii")
-        result = subprocess.run(
-            [sys.executable, str(Path(__file__).resolve()), "--fetch-worker", str(previous_path)],
-            capture_output=True, text=True, encoding="utf-8", timeout=timeout,
-            env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHON_DOTENV_DISABLED": "1"},
-        )
-    if result.returncode:
-        raise RuntimeError("Scholar fetch failed: " + result.stderr.strip()[-1000:])
-    return json.loads(result.stdout)
 
 
 def render_publications(snapshot):
     checked = date.fromisoformat(snapshot["checked_at"])
     label = f"{checked.strftime('%B')} {checked.day}, {checked.year}"
     papers = sorted(snapshot["publications"], key=lambda p:
-                    (-p["citations"], -(p["year"] or 0), p["title"].casefold()))
+                    (-(p["citations"] or 0), -(p["year"] or 0), p["title"].casefold()))
     rows = [
         '    <p class="publication-note">'
-        f'<a href="https://scholar.google.com/citations?user={AUTHOR_ID}&amp;hl=en" '
-        'target="_blank" rel="noopener noreferrer">Google Scholar</a>: '
-        f'{len(papers)} works, {snapshot["total_citations"]} citations, '
+        f'<a href="https://openalex.org/{AUTHOR_ID}" '
+        'target="_blank" rel="noopener noreferrer">OpenAlex</a> reports '
+        f'{snapshot["total_citations"]} citations, '
         f'h-index {snapshot["h_index"]}. Last checked {label}.</p>',
         '    <div class="pub-list">',
     ]
     for paper in papers:
-        link = ("https://scholar.google.com/citations?view_op=view_citation&amp;hl=en"
-                f"&amp;user={AUTHOR_ID}&amp;citation_for_view={paper['id']}")
+        if paper["openalex_id"]:
+            link = f"https://openalex.org/{paper['openalex_id']}"
+        else:
+            link = ("https://scholar.google.com/citations?view_op=view_citation&amp;hl=en"
+                    f"&amp;user={SCHOLAR_ID}&amp;citation_for_view={paper['id']}")
         year = (f'<span class="badge badge-year">{paper["year"]}</span>'
                 if paper["year"] else "")
         count = paper["citations"]
@@ -229,7 +215,7 @@ def render_publications(snapshot):
         </div>
       </div>''')
     rows.append('    </div>')
-    # Preserve names while emitting ASCII-only HTML, including future Scholar text.
+    # Preserve names while emitting ASCII-only HTML, including future OpenAlex text.
     rendered = "\n".join(line.rstrip() for line in "\n".join(rows).splitlines())
     return rendered.encode("ascii", "xmlcharrefreplace").decode("ascii")
 
@@ -263,30 +249,35 @@ def build_site(snapshot, output, root=ROOT):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--refresh", action="store_true", help="Fetch current Scholar data.")
-    parser.add_argument("--previous-url", choices=[SNAPSHOT_URL],
-                        help="Reuse the deployed snapshot and check for missing papers.")
-    parser.add_argument("--allow-removals", action="store_true",
-                        help="Allow reviewed Scholar merges/removals during a refresh.")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--refresh", action="store_true", help="Build a preview with fresh OpenAlex data.")
+    action.add_argument("--update-snapshot", action="store_true",
+                        help="Refresh and save the repository snapshot for publication.")
     parser.add_argument("--output-dir", type=Path, default=ROOT / "_site",
                         help="Empty directory to receive the generated website.")
-    parser.add_argument("--fetch-worker", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
-    if args.fetch_worker:
-        fetch_worker(args.fetch_worker)
-        return
-    snapshot = load_previous(load_snapshot(ROOT / "data/publications.json"), args.previous_url)
-    if args.refresh:
-        snapshot = normalize_author(fetch_author(snapshot), snapshot, args.allow_removals)
-    build_site(snapshot, args.output_dir)
-    print(f"Built {len(snapshot['publications'])} publications; "
-          f"{snapshot['total_citations']} citations; checked {snapshot['checked_at']}.")
-    print(f"Site written to {args.output_dir.resolve()}")
+    snapshot = load_snapshot(SNAPSHOT)
+    if args.refresh or args.update_snapshot:
+        snapshot = refresh_snapshot(snapshot)
+    if args.update_snapshot:
+        # Validate the complete response before atomically replacing the saved data.
+        with tempfile.NamedTemporaryFile(dir=SNAPSHOT.parent, mode="w", encoding="ascii",
+                                         newline="\n", delete=False) as temp:
+            temp_path = Path(temp.name)
+            json.dump(snapshot, temp, indent=2, ensure_ascii=True)
+            temp.write("\n")
+        try:
+            temp_path.replace(SNAPSHOT)
+        finally:
+            temp_path.unlink(missing_ok=True)
+    else:
+        build_site(snapshot, args.output_dir)
+    print(f"{len(snapshot['publications'])} publications; "
+          f"{snapshot['total_citations']} OpenAlex citations; checked {snapshot['checked_at']}.")
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, KeyError, TypeError, RuntimeError, OSError, subprocess.TimeoutExpired) as error:
-        print(f"Update stopped; no deployment should be made. {error}", file=sys.stderr)
-        sys.exit(1)
+    except (ValueError, KeyError, TypeError, OSError) as error:
+        sys.exit(f"Publication update stopped: {error}")

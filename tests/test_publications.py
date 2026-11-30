@@ -1,13 +1,12 @@
-"""Regression tests for publishing complete, correctly matched citation data."""
+"""Regression coverage for the OpenAlex refresh and the GitHub Pages build."""
 
 from copy import deepcopy
 import json
 from pathlib import Path
-import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch, MagicMock
-from urllib.error import HTTPError, URLError
+from unittest.mock import patch
+from urllib.error import HTTPError
 
 from scripts import update_publications as updater
 
@@ -15,81 +14,137 @@ from scripts import update_publications as updater
 class PublicationTests(unittest.TestCase):
     def setUp(self):
         self.previous = {
-            "schema_version": 1, "scholar_id": updater.AUTHOR_ID,
-            "checked_at": "2026-09-04", "total_citations": 9, "h_index": 2,
-            "publications": [{
-                "id": updater.AUTHOR_ID + f":paper{i}", "title": f"Example paper {i}",
-                "authors": "Z. Wadhams, A. Researcher", "venue": "Example conference",
-                "year": 2024 + i % 3, "citations": count,
-            } for i, count in enumerate([4, 3, 2, 0])],
+            "schema_version": 2, "openalex_author_id": updater.AUTHOR_ID,
+            "checked_at": "2026-09-09", "total_citations": 50, "h_index": 2,
+            "publications": [
+                {"id": updater.SCHOLAR_ID + ":paper", "openalex_id": "W100",
+                 "title": "Conference paper", "authors": "Z. Wadhams", "venue": "Conference",
+                 "year": 2024, "citations": 48},
+                {"id": updater.SCHOLAR_ID + ":thesis", "openalex_id": "W7155660948",
+                 "title": "Thesis", "authors": "Z. Wadhams", "venue": "University",
+                 "year": 2024, "citations": 2},
+                {"id": updater.SCHOLAR_ID + ":report", "openalex_id": None,
+                 "title": "Technical report", "authors": "Z. Wadhams", "venue": "Laboratory",
+                 "year": 2022, "citations": None},
+            ],
         }
-        self.author = {
-            "scholar_id": updater.AUTHOR_ID,
-            "filled": ["indices", "publications"],
-            "citedby": 9,
-            "hindex": 2,
-            "publications": [{
-                "author_pub_id": paper["id"],
-                "num_citations": paper["citations"],
-                # scholarly's profile entries lack author metadata.
-                "bib": {"title": paper["title"], "pub_year": str(paper["year"]),
-                        "citation": paper["venue"]},
-            } for paper in self.previous["publications"]],
+        self.author = {"id": f"https://openalex.org/{updater.AUTHOR_ID}",
+                       "cited_by_count": self.previous["total_citations"],
+                       "summary_stats": {"h_index": self.previous["h_index"]}}
+        self.works = {
+            p["openalex_id"]: self.work(p["openalex_id"], p["title"], p["citations"])
+            for p in self.previous["publications"] if p["openalex_id"]
         }
 
-    def test_reordered_profile_matches_citations_by_id_and_adds_new_paper(self):
-        self.author["publications"].reverse()
-        self.author["publications"][-1]["num_citations"] = 31
-        self.author["citedby"] = 61
-        self.author["publications"].append({
-            "author_pub_id": updater.AUTHOR_ID + ":newPaper",
-            "num_citations": 1,
-            "bib": {"title": "New security research", "author": "Z Wadhams and A Researcher",
-                    "pub_year": "2026", "citation": "Example venue"},
-        })
-        data = updater.normalize_author(self.author, self.previous)
-        by_id = {paper["id"]: paper for paper in data["publications"]}
-        original = self.previous["publications"][0]
-        self.assertEqual(by_id[original["id"]]["citations"], 31)
-        self.assertEqual(by_id[original["id"]]["authors"], original["authors"])
-        self.assertEqual(len(data["publications"]), 5)
-        rendered = updater.render_publications(data)
-        self.assertIn("1 citation</span>", rendered)
-        self.assertNotIn("0 citations</span>", rendered)
-        self.assertLess(rendered.index(original["title"]), rendered.index("New security research"))
+    def work(self, wid, title="New paper", citations=0):
+        return {"id": f"https://openalex.org/{wid}", "display_name": title,
+                "cited_by_count": citations, "publication_year": 2026,
+                "authorships": [{"author": {"id": self.author["id"], "display_name": "Z Wadhams"}}],
+                "primary_location": {"source": {"display_name": "Example journal"}}}
 
-    def test_missing_counts_are_rejected_instead_of_zeroed(self):
-        del self.author["publications"][0]["num_citations"]
-        with self.assertRaisesRegex(ValueError, "citations"):
-            updater.normalize_author(self.author, self.previous)
+    def refresh(self):
+        with patch.object(updater, "fetch_openalex", return_value=(self.author, self.works)):
+            return updater.refresh_snapshot(self.previous)
 
-    def test_missing_and_duplicate_papers_are_rejected(self):
-        self.author["publications"].pop()
-        with self.assertRaisesRegex(ValueError, "missing"):
-            updater.normalize_author(self.author, self.previous)
-        self.author["publications"].append(deepcopy(self.author["publications"][0]))
-        with self.assertRaisesRegex(ValueError, "Duplicate"):
-            updater.normalize_author(self.author, self.previous)
+    def test_joins_by_id_preserves_curated_metadata_and_discovers_new_papers(self):
+        p = self.previous["publications"][0]
+        self.works = dict(reversed(self.works.items()))
+        self.works[p["openalex_id"]].update(display_name="Different metadata", cited_by_count=42)
+        self.works["W9001"] = self.work("W9001", citations=1)
+        self.author["cited_by_count"] = 100
+        result = self.refresh()
+        by_id = {p["id"]: p for p in result["publications"]}
+        self.assertEqual(by_id[p["id"]], {**p, "citations": 42})
+        self.assertEqual(by_id["W9001"]["authors"], "Z Wadhams")
+        self.assertEqual(result["total_citations"], 100)
+        page = updater.render_publications(result)
+        self.assertLess(page.index(p["title"]), page.index("New paper"))
+        self.assertIn("1 citation</span>", page)
+        self.assertNotIn("0 citations</span>", page)
 
-    def test_reviewed_removals_are_explicit(self):
-        self.author["publications"].pop()
-        data = updater.normalize_author(self.author, self.previous, allow_removals=True)
-        self.assertEqual(len(data["publications"]), 3)
+    def test_thesis_versions_and_unindexed_report(self):
+        alias, canonical = next(iter(updater.ALTERNATE_VERSIONS.items()))
+        self.works[alias] = self.work(alias, self.works[canonical]["display_name"])
+        result = self.refresh()
+        self.assertEqual(len(result["publications"]), len(self.previous["publications"]))
+        self.assertNotIn(alias, [p["openalex_id"] for p in result["publications"]])
+        report = next(p for p in result["publications"] if p["openalex_id"] is None)
+        self.assertIsNone(report["citations"])
+        html = updater.render_publications(result)
+        self.assertIn("citation_for_view=" + report["id"], html)
+        self.assertIn("OpenAlex", html)
 
-    def test_wrong_profile_empty_and_partial_results_are_rejected(self):
-        for field, value in [("scholar_id", "anotherProfile"), ("publications", []),
-                             ("filled", ["indices"]), ("citedby", None)]:
-            with self.subTest(field=field):
-                author = deepcopy(self.author)
-                author[field] = value
+    def test_newly_indexed_curated_report_keeps_its_local_id(self):
+        report = next(p for p in self.previous["publications"] if p["openalex_id"] is None)
+        self.works["W9002"] = self.work("W9002", report["title"].upper(), 1)
+        papers = self.refresh()["publications"]
+        self.assertEqual(len(papers), len(self.previous["publications"]))
+        self.assertIn({**report, "openalex_id": "W9002", "citations": 1}, papers)
+
+    def test_incomplete_response_cannot_replace_snapshot(self):
+        saved = deepcopy(self.works)
+        wid = next(iter(saved))
+        for change in ("missing", "null count", "reset"):
+            with self.subTest(change=change):
+                self.works = deepcopy(saved)
+                if change == "missing":
+                    del self.works[wid]
+                elif change == "null count":
+                    self.works[wid]["cited_by_count"] = None
+                else:
+                    self.author["cited_by_count"] = 0
                 with self.assertRaises(ValueError):
-                    updater.normalize_author(author, self.previous)
+                    self.refresh()
 
-    def test_legitimate_citation_decrease_is_allowed(self):
-        self.author["publications"][0]["num_citations"] = 2
-        self.author["citedby"] = 7
-        data = updater.normalize_author(self.author, self.previous)
-        self.assertEqual(data["total_citations"], 7)
+    def test_legitimate_citation_decrease_allowed(self):
+        wid = next(iter(self.works))
+        self.works[wid]["cited_by_count"] = 3
+        self.author["cited_by_count"] -= 1
+        self.assertEqual(self.refresh()["total_citations"], self.author["cited_by_count"])
+
+    def test_pagination_reads_all_pages(self):
+        works = [self.work("W" + str(n)) for n in range(101)]
+        with patch.object(updater, "read_openalex", side_effect=[
+            self.author, {"meta": {"count": 101}, "results": works[:100]},
+            {"meta": {"count": 101}, "results": works[100:]},
+        ]) as get:
+            _, result = updater.fetch_openalex()
+        self.assertEqual(len(result), 101)
+        self.assertEqual(get.call_args.kwargs["page"], 2)
+
+    def test_wrong_author_partial_page_and_duplicate_ids_are_rejected(self):
+        w = self.work("W9001")
+        for author, count, works in [
+            ({**self.author, "id": "another author"}, 1, [w]),
+            (self.author, 1, [{**w, "authorships": []}]),
+            (self.author, 2, [w]), (self.author, 1, []), (self.author, 2, [w, w]),
+        ]:
+            with self.subTest(rows=len(works), count=count), patch.object(
+                updater, "read_openalex", side_effect=[author, {"meta": {"count": count}, "results": works}]
+            ), self.assertRaises(ValueError):
+                updater.fetch_openalex()
+
+    def test_rate_limits_have_bounded_retries(self):
+        error = HTTPError("https://api.openalex.org/works", 429, "Rate limited", {"Retry-After": "3"}, None)
+        with patch.object(updater, "urlopen", side_effect=error) as fetch, \
+                patch.object(updater.time, "sleep") as sleep, self.assertRaises(HTTPError):
+            updater.read_openalex("works")
+        self.assertEqual(fetch.call_count, 3)
+        self.assertEqual(sleep.call_count, 2)
+        sleep.assert_called_with(3)
+
+    def test_refresh_updates_snapshot_only_after_complete_validation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "publications.json"
+            path.write_text(json.dumps(self.previous), encoding="ascii")
+            old = path.read_bytes()
+            with patch.object(updater, "SNAPSHOT", path), patch("sys.argv", ["update", "--update-snapshot"]):
+                with patch.object(updater, "fetch_openalex", side_effect=TimeoutError), self.assertRaises(TimeoutError):
+                    updater.main()
+                self.assertEqual(path.read_bytes(), old)
+                with patch.object(updater, "fetch_openalex", return_value=(self.author, self.works)):
+                    updater.main()
+                self.assertEqual(updater.load_snapshot(path)["total_citations"], self.author["cited_by_count"])
 
     def test_external_text_is_escaped_and_ascii(self):
         data = deepcopy(self.previous)
@@ -99,48 +154,6 @@ class PublicationTests(unittest.TestCase):
         self.assertIn("&lt;script&gt;", rendered)
         self.assertIn("Jos&#233;", rendered)
         self.assertTrue(rendered.isascii())
-
-    def test_blocks_stop_without_retrying_or_opening_browser(self):
-        for status, body in [(403, "Forbidden"), (429, "Too many requests"),
-                             (200, '<div class="g-recaptcha">')]:
-            response = MagicMock(status_code=status, text=body)
-            with self.subTest(status=status), self.assertRaises(SystemExit):
-                updater.stop_on_block(response)
-
-    def test_source_build_retains_newer_published_snapshot(self):
-        live = deepcopy(self.previous)
-        live["total_citations"] = 60
-        response = MagicMock()
-        response.__enter__.return_value.read.return_value = json.dumps(live).encode()
-        with patch.object(updater, "urlopen", return_value=response):
-            chosen = updater.load_previous(self.previous, updater.SNAPSHOT_URL)
-        self.assertEqual(chosen["total_citations"], 60)
-
-    def test_only_first_deployment_404_uses_baseline(self):
-        missing = HTTPError(updater.SNAPSHOT_URL, 404, "Not found", {}, None)
-        with patch.object(updater, "urlopen", side_effect=missing):
-            self.assertEqual(updater.load_previous(self.previous, updater.SNAPSHOT_URL), self.previous)
-        with patch.object(updater, "urlopen", side_effect=URLError("Unavailable")):
-            with self.assertRaises(URLError):
-                updater.load_previous(self.previous, updater.SNAPSHOT_URL)
-
-    def test_failed_refresh_does_not_write_existing_output_or_source(self):
-        source_before = (updater.ROOT / "index.html").read_bytes()
-        with tempfile.TemporaryDirectory() as directory:
-            sentinel = Path(directory) / "index.html"
-            sentinel.write_text("Previously published site", encoding="ascii")
-            with patch("sys.argv", ["update_publications.py", "--refresh", "--output-dir", directory]), \
-                    patch.object(updater, "fetch_author", side_effect=RuntimeError("Blocked")):
-                with self.assertRaises(RuntimeError):
-                    updater.main()
-            self.assertEqual(sentinel.read_text(), "Previously published site")
-        self.assertEqual((updater.ROOT / "index.html").read_bytes(), source_before)
-
-    def test_worker_has_a_hard_timeout(self):
-        with patch.object(updater.subprocess, "run", side_effect=subprocess.TimeoutExpired("fetch", 1)) as run:
-            with self.assertRaises(subprocess.TimeoutExpired):
-                updater.fetch_author(self.previous, timeout=1)
-        self.assertEqual(run.call_args.kwargs["timeout"], 1)
 
     def test_build_preserves_other_sections_and_only_packages_site_files(self):
         with tempfile.TemporaryDirectory() as directory:
