@@ -1,8 +1,8 @@
 {
   "schema_version": 2,
   "openalex_author_id": "A5106548814",
-  "checked_at": "2026-12-07",
-  "total_citations": 70,
+  "checked_at": "2026-12-15",
+  "total_citations": 69,
   "h_index": 3,
   "publications": [
     {
@@ -12,7 +12,7 @@
       "authors": "Z. Wadhams, C. Izurieta, A.M. Reinhold",
       "venue": "ASEW '24 / Sacramento, California / pp. 161-166",
       "year": 2024,
-      "citations": 38
+      "citations": 37
     },
     {
       "id": "fcOP0tgAAAAJ:u5HHmVD_uO8C",
