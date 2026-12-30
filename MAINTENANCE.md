@@ -21,12 +21,10 @@ leaves the published site and the saved counts intact.
 ## Edit the website
 
 - Edit `index.html` for the layout and biography, and `styles.css` for appearance.
-- The hero uses an original CSS placeholder for First Light. The
-  [Gradient Archive terms](https://gradientarchive.com/terms) cover personal use,
-  but permission to distribute an export in a public repository is unconfirmed.
-  Keep the placeholder until both uses are clear. To swap in an authorized still,
-  replace the `.hero-sky` artwork and its texture, retaining the overlay and
-  48px of space above the hero for scrolling. Pause motion freezes the background.
+- The hero sunrise uses CSS gradients and an inline SVG texture. Adjust
+  `--star-x` and `--star-y` on `.hero-sky` to move the star and horizon together.
+  The extra 48px above the hero covers the full scroll offset in `site.js`.
+  Pause motion freezes both the background and the signal analyzer.
   Stacked layouts and reduced motion use a static background.
 - `site.js` controls active navigation and the decorative signal analyzer.
   Two scrolling traces combine generated carrier waves, correlated noise, and
