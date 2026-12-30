@@ -4,6 +4,22 @@
   const nav = document.querySelector('.site-nav');
   const links = [...nav.querySelectorAll('a[href^="#"]')].filter(link => link.hash !== '#hero');
   const sections = links.map(link => document.querySelector(link.hash));
+  const hero = document.querySelector('#hero');
+  const sky = hero.querySelector('.hero-sky');
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const mobile = window.matchMedia('(max-width: 799px)');
+  let userPaused = false;
+  let heroHeight = 0;
+
+  function positionSky() {
+    if (mobile.matches || reducedMotion.matches || !('IntersectionObserver' in window)) {
+      sky.style.transform = '';
+      return;
+    }
+    if (userPaused || document.hidden || !heroHeight) return;
+    const progress = Math.min(1, Math.max(0, window.scrollY / heroHeight));
+    sky.style.transform = `translateY(${Math.round(progress * 48)}px)`;
+  }
 
   function updateNavigation() {
     const threshold = nav.getBoundingClientRect().height + 48;
@@ -22,6 +38,8 @@
 
   function resizeNavigation() {
     document.documentElement.style.setProperty('--nav-height', `${nav.getBoundingClientRect().height}px`);
+    heroHeight = hero.offsetHeight;
+    positionSky();
     updateNavigation();
   }
 
@@ -31,6 +49,7 @@
     scrollPending = true;
     requestAnimationFrame(() => {
       updateNavigation();
+      positionSky();
       scrollPending = false;
     });
   }, { passive: true });
@@ -48,7 +67,6 @@
   const waterfallContext = waterfall.getContext('2d');
   const sampleReadout = display.querySelector('[data-sample]');
   const gainReadout = display.querySelector('[data-gain]');
-  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const sampleRate = 30;
   const sampleInterval = 1000 / sampleRate;
   const historyLength = 240;
@@ -91,7 +109,6 @@
     }
     reverseBits[index] = reversed;
   }
-  let userPaused = false;
   let visible = false;
   let running = false;
   let frameId = null;
@@ -279,6 +296,7 @@
   }
 
   function synchronizeMotion() {
+    positionSky();
     running = !userPaused && !reducedMotion.matches && visible && !document.hidden;
     display.dataset.running = String(running);
     toggle.disabled = reducedMotion.matches;

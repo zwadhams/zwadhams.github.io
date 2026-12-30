@@ -65,7 +65,51 @@ h2 { font-size: 33px; line-height: 1.35; color: var(--accent); margin: 0 0 38px;
 .section-divider { display: none; }
 
 /* The hero's display remains secondary to the introduction. */
-#hero { padding-top: 30px; padding-bottom: 64px; }
+#hero {
+  padding-top: 30px;
+  padding-bottom: 64px;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+#hero::before, .hero-sky {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+#hero::before {
+  content: '';
+  background:
+    linear-gradient(transparent 73%, var(--bg) 99%),
+    linear-gradient(transparent 36%, #1c1a19a6 54%),
+    linear-gradient(90deg, #1c1a19f5 12%, #1c1a19e6 max(32%, 50% - 310px), transparent 48%, transparent 80%, #211f1daa);
+}
+
+/* Original CSS placeholder for First Light. Keep the star and horizon together. */
+.hero-sky {
+  z-index: -2;
+  top: -48px;
+  --star-x: 48%;
+  --star-y: 32.7%;
+  background:
+    radial-gradient(ellipse 2px 80px at var(--star-x) var(--star-y), #fffceb 6%, #ffdf93aa 25%, transparent),
+    radial-gradient(ellipse 56px 2px at var(--star-x) var(--star-y), #fffceb 6%, #ffdf93aa 25%, transparent),
+    radial-gradient(circle at var(--star-x) var(--star-y), #fffef2 4px, #ffefbf 6px, #ffbe5780 14px, #ffae421a 44px, transparent 90px),
+    radial-gradient(ellipse 52% 74% at calc(var(--star-x) + 20%) calc(var(--star-y) + 68.3%),
+      #30271e, #191818 80%, #251c18 96%, #64391c 99%, #ffeec2 100%,
+      #ffb544 100.6%, #bc651d 103%, #743b17 108%, #3c281b 118%, #1c1a19 137%);
+}
+.hero-sky::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' stitchTiles='stitch'/%3E%3C/filter%3E%3Cpath fill='%23fff' opacity='.09' filter='url(%23g)' d='M0 0h160v160H0z'/%3E%3C/svg%3E"),
+    radial-gradient(1px 1px at 24% 31%, #ffe6bc99, transparent) 0 0 / 137px 119px,
+    radial-gradient(1.5px 1.5px at 50% 78%, #fff0d999, transparent) 0 0 / 247px 193px,
+    radial-gradient(1px 1px at 73% 24%, #ffbe5799, transparent) 0 0 / 173px 157px;
+}
 .hero-register, .hero-baseline { display: flex; align-items: center; justify-content: space-between; gap: 24px; font: 11px/1.6 var(--mono); letter-spacing: 1px; color: var(--muted); }
 .hero-register { padding-bottom: 22px; border-bottom: 1px solid var(--faint-line); }
 .hero-inner { display: grid; grid-template-columns: 1.12fr 1fr; gap: 56px; align-items: center; padding-block: 58px; }
@@ -86,7 +130,7 @@ h1 { font-size: 66px; line-height: 1.15; letter-spacing: -2px; margin: 0 0 28px;
 .hero-baseline { padding-top: 20px; border-top: 1px solid var(--faint-line); }
 .baseline-ticks { flex: 1; max-width: 190px; height: 8px; opacity: .4; background: repeating-linear-gradient(90deg, var(--sand) 0 1px, transparent 1px 12px); }
 
-.signal-display { --response: #f19aa6; margin: 0; border: 1px solid var(--line); min-width: 0; position: relative; }
+.signal-display { --response: #f19aa6; margin: 0; border: 1px solid var(--line); min-width: 0; position: relative; background: var(--bg); }
 .signal-display::before, .signal-display::after { content: ''; position: absolute; width: 16px; height: 16px; pointer-events: none; border-color: var(--sand); opacity: .45; }
 .signal-display::before { top: -1px; left: -1px; border-top: 1px solid; border-left: 1px solid; }
 .signal-display::after { bottom: -1px; right: -1px; border-bottom: 1px solid; border-right: 1px solid; }
@@ -196,6 +240,12 @@ footer h2 { margin-bottom: 28px; }
   .site-nav li a { padding-block: 9px; }
   section, footer { padding-inline: 24px; padding-bottom: 64px; }
   #hero { padding-top: 24px; padding-bottom: 48px; }
+  .hero-sky { --star-x: 82%; --star-y: 240px; }
+  #hero::before {
+    background:
+      linear-gradient(#1c1a19b3 45px, transparent 150px 205px, #1c1a19eb 270px, var(--bg) 90%),
+      linear-gradient(90deg, #1c1a19ed 28%, #1c1a19c9 66%, transparent 82%);
+  }
   .hero-inner { grid-template-columns: 1fr; gap: 40px; padding-block: 40px; }
   h1 { font-size: 66px; }
   .hero-sub { font-size: 20px; max-width: 540px; }

@@ -21,6 +21,13 @@ leaves the published site and the saved counts intact.
 ## Edit the website
 
 - Edit `index.html` for the layout and biography, and `styles.css` for appearance.
+- The hero uses an original CSS placeholder for First Light. The
+  [Gradient Archive terms](https://gradientarchive.com/terms) cover personal use,
+  but permission to distribute an export in a public repository is unconfirmed.
+  Keep the placeholder until both uses are clear. To swap in an authorized still,
+  replace the `.hero-sky` artwork and its texture, retaining the overlay and
+  48px of space above the hero for scrolling. Pause motion freezes the background.
+  Stacked layouts and reduced motion use a static background.
 - `site.js` controls active navigation and the decorative signal analyzer.
   Two scrolling traces combine generated carrier waves, correlated noise, and
   random spikes. An amber waterfall follows the carrier's frequency content,

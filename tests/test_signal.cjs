@@ -53,17 +53,24 @@ function createHarness({ seed = 1, reduced = false, observer = true, canvasSuppo
     },
   };
   const nav = { querySelectorAll: () => [], getBoundingClientRect: () => ({ height: 90 }) };
+  const sky = { style: {} };
+  const hero = { offsetHeight: 800, querySelector: selector => selector === '.hero-sky' && sky };
   const media = { matches: reduced, addEventListener(name, handler) { this[name] = handler; } };
+  const mobile = { matches: false };
   const document = {
     hidden: false,
     documentElement: { scrollHeight: 5000, style: { setProperty() {} } },
     fonts: { ready: Promise.resolve() },
-    querySelector(selector) { return { '.site-nav': nav, '.signal-display': display }[selector]; },
+    querySelector(selector) { return { '.site-nav': nav, '#hero': hero, '.signal-display': display }[selector]; },
     createElementNS: element,
     createElement: createCanvas,
     addEventListener(name, handler) { handlers[name] = handler; },
   };
-  const window = { scrollY: 0, innerHeight: 900, devicePixelRatio: 2, addEventListener() {}, matchMedia: () => media };
+  const window = {
+    scrollY: 0, innerHeight: 900, devicePixelRatio: 2,
+    addEventListener(name, handler) { if (name === 'scroll') handlers.scroll = handler; },
+    matchMedia: query => query.includes('max-width') ? mobile : media,
+  };
   class IntersectionObserver {
     constructor(handler) { intersection = handler; }
     observe() { intersection([{ isIntersecting: true }]); }
@@ -79,7 +86,8 @@ function createHarness({ seed = 1, reduced = false, observer = true, canvasSuppo
     cancelAnimationFrame(id) { frames.delete(id); },
   });
   return {
-    display, toggle, carrier, response, waterfall, fallback, sample, gain, frames,
+    display, toggle, carrier, response, waterfall, fallback, sample, gain, frames, sky, mobile,
+    scroll(y) { window.scrollY = y; handlers.scroll(); },
     advance(milliseconds) {
       const end = now + milliseconds;
       while (now < end) {
@@ -94,6 +102,34 @@ function createHarness({ seed = 1, reduced = false, observer = true, canvasSuppo
     setReduced(value) { media.matches = value; media.change(); },
   };
 }
+
+test('hero motion follows scroll only, stays bounded and respects the analyzer controls', () => {
+  const h = createHarness();
+  const offset = () => h.sky.style.transform;
+  h.scroll(200);
+  h.scroll(400);
+  assert.equal(h.frames.size, 2, 'Only one additional frame for both scroll events');
+  h.advance(16);
+  assert.equal(offset(), 'translateY(24px)');
+  assert.equal(h.frames.size, 1);
+  h.toggle.click();
+  h.scroll(1400);
+  h.advance(16);
+  assert.equal(offset(), 'translateY(24px)');
+  assert.equal(h.frames.size, 0);
+  h.toggle.click();
+  assert.equal(offset(), 'translateY(48px)');
+  h.setReduced(true);
+  h.scroll(300);
+  h.advance(16);
+  assert.equal(offset(), '');
+  h.mobile.matches = true;
+  h.setReduced(false);
+  h.scroll(200);
+  h.advance(16);
+  assert.equal(offset(), '');
+  assert.equal(createHarness({ observer: false }).sky.style.transform, '');
+});
 
 function snapshot(harness) {
   return JSON.stringify([harness.carrier.attributes.d, harness.response.attributes.d,
